@@ -1,4 +1,4 @@
-<script>
+<?php ob_start(); ?>
 require(['jquery'], function($) {
     function startGopersonal() {
         var clientId = "<?= $block->escapeJs($block->getClientId()) ?>"; // Fetch the client ID safely
@@ -122,4 +122,14 @@ require(['jquery'], function($) {
         $(document).ready(startGopersonal);
     }
 });
-</script>
+<?php
+// Script body captured above
+$script = ob_get_clean();
+
+// On checkout Magento enforces its CSP: its renderer adds the nonce the inline script needs
+if ($block->isCheckoutPage() && isset($secureRenderer)) {
+    echo /* @noEscape */ $secureRenderer->renderTag('script', [], $script, false);
+} else {
+    echo /* @noEscape */ "<script>\n" . $script . "</script>\n";
+}
+?>
