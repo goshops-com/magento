@@ -23,6 +23,7 @@ class Layer extends \Magento\Catalog\Model\Layer
     protected $cacheKey = 'gopersonal_layer_filter_counts';
     protected $request;
     protected $scopeConfig;
+    protected $filterDataCombinedSet = false;
 
     public function __construct(
         ContextInterface $context,
@@ -87,11 +88,12 @@ class Layer extends \Magento\Catalog\Model\Layer
         // Apply URL filters to the collection
         $this->applyUrlFilters($collection);
 
-        // Calculate and set filter data if not already in the request
-        if ($this->request->getParam('filter_data_combined') === null) {
+        // Calculate and set filter data once per request (nunca confiar en el valor que venga por URL)
+        if (!$this->filterDataCombinedSet) {
             $filterDataCombined = $this->getCombinedFilterData($collection);
             $this->logger->info('Calculated combined filter data: ' . json_encode($filterDataCombined));
             $this->request->setParam('filter_data_combined', $filterDataCombined);
+            $this->filterDataCombinedSet = true;
             $this->logger->info('Stored combined filter data in the request');
         }
 
