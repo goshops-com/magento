@@ -463,7 +463,7 @@ class SearchEnginePlugin
             if (!empty($productIds)) {
                 $connection = $collection->getConnection();
                 $orderByField = new \Zend_Db_Expr(
-                    sprintf('FIELD(e.entity_id, %s)', implode(',', $productIds))
+                    sprintf('FIELD(e.entity_id, %s)', implode(',', array_map('intval', $productIds)))
                 );
                 $collection->getSelect()->order($orderByField);
             }
