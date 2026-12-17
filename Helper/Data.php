@@ -36,12 +36,34 @@ class Data extends AbstractHelper
         parent::__construct($context);
     }
 
+    /**
+     * IDs de producto del request, siempre como enteros.
+     *
+     * product_ids puede venir directo de la URL y termina en expresiones SQL (ORDER BY FIELD),
+     * asi que se descarta todo lo que no sea exactamente un entero. Se aceptan strings porque
+     * la busqueda nativa devuelve los IDs como string, y -1 porque es el marcador de "sin resultados".
+     *
+     * @return int[]|null null si no hay product_ids en el request; [-1] si ninguno es valido
+     */
     public function getProductsIds($flag = null)
     {
-        // Check if the product IDs are already stored in the request
-        if ($this->request->getParam('product_ids') !== null) {
-            $productIds = $this->request->getParam('product_ids');
-            return $productIds;
+        $productIds = $this->request->getParam('product_ids');
+        if ($productIds === null) {
+            return null;
         }
+
+        if (!is_array($productIds)) {
+            $productIds = explode(',', (string) $productIds);
+        }
+
+        $ids = [];
+        foreach ($productIds as $productId) {
+            // is_scalar: product_ids[][]=x llega como array anidado
+            if (is_scalar($productId) && preg_match('/^-?[0-9]{1,10}$/D', (string) $productId)) {
+                $ids[] = (int) $productId;
+            }
+        }
+
+        return empty($ids) ? [-1] : $ids;
     }
 }

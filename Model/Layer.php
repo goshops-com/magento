@@ -67,9 +67,10 @@ class Layer extends \Magento\Catalog\Model\Layer
             $this->logger->info('Filtering collection by product IDs: ' . implode(',', $idArray));
             $collection->addAttributeToFilter('entity_id', ['in' => $idArray]);
 
-            // Custom sorting based on array order 
+            // Custom sorting based on array order (IDs normalizados a int)
+            $orderIds = array_map('intval', (array) $idArray);
             $collection->getSelect()->order(
-                new \Zend_Db_Expr('FIELD(e.entity_id, ' . implode(',', $idArray) . ')')
+                new \Zend_Db_Expr('FIELD(e.entity_id, ' . implode(',', $orderIds) . ')')
             );
         }
 
