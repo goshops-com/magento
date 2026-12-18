@@ -76,40 +76,139 @@ require(['jquery'], function($) {
         gsSDKScript.onload = initializeGSSDK;
         document.head.appendChild(gsSDKScript);
 
-        async function fetchTokenAndCompare() {
+        // --- Sincronizacion con Magento, sin pedidos al servidor por pagina ---
+        // El token se compara y se guarda en la cookie gopersonal_jwt desde el navegador (la cookie
+        // no es HttpOnly; PHP la sigue leyendo igual). Los datos del cliente salen de la seccion
+        // "gopersonal" de customer-data, que Magento cachea en localStorage y solo recarga cuando
+        // cambia la sesion. Antes eran 1-2 requests dinamicos a /gopersonal/api/* en cada pagina.
+        var TOKEN_COOKIE = 'gopersonal_jwt';
+        var useEmailAsCustomerIdentifier = <?= json_encode($block->useEmailAsCustomerIdentifier()) ?>;
+        var lastLoginKey = null;
+
+        function readCookie(name) {
+            var prefix = name + '=';
+            var parts = document.cookie ? document.cookie.split('; ') : [];
+            for (var i = 0; i < parts.length; i++) {
+                if (parts[i].indexOf(prefix) === 0) {
+                    try {
+                        return decodeURIComponent(parts[i].substring(prefix.length));
+                    } catch (e) {
+                        return parts[i].substring(prefix.length);
+                    }
+                }
+            }
+            return null;
+        }
+
+        function syncTokenCookie() {
             try {
-                const currentToken = window.gsSDK.getCurrentSession().token;
-                const useEmailAsCustomerIdentifier = <?= json_encode($block->useEmailAsCustomerIdentifier()) ?>;
-                // Fetch the token, customer ID, and email from the Magento API
-                const response = await fetch(window.location.origin + '/gopersonal/api/gettoken');
-                const data = await response.json();
-
-                // Compare the current token with the one from the server
-                if (currentToken != data.token) {
-                    // If the token is different, update it on the server
-                    await fetch(`${window.location.origin}/gopersonal/api/storetoken?token=${encodeURIComponent(currentToken)}`, {
-                        method: 'GET',
-                        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-                    });
+                var session = window.gsSDK.getCurrentSession();
+                var token = session && session.token;
+                // Mismo formato que valida storetoken en el servidor
+                if (typeof token !== 'string' || !/^[A-Za-z0-9._\-+\/=]{1,4096}$/.test(token)) {
+                    return;
                 }
-
-                // Check if user is logged in and has valid data, then perform login on gsSDK
-                if (data.customer_id && data.customer_email) {
-                    const customerIdentifier = useEmailAsCustomerIdentifier
-                        ? data.customer_email
-                        : data.customer_id;
-
-                    window.gsSDK.login(customerIdentifier, {
-                        email: data.customer_email,
-                        param_updateCartFromCustomer: true
-                    }).then(() => {
-                        console.log('Logged in successfully:', data.customer_email);
-                    }).catch(error => {
-                        console.error('Error during SDK login:', error);
-                    });
+                if (readCookie(TOKEN_COOKIE) === token) {
+                    return;
                 }
+                document.cookie = TOKEN_COOKIE + '=' + encodeURIComponent(token)
+                    + '; path=/; max-age=86400; SameSite=Lax'
+                    + (window.location.protocol === 'https:' ? '; Secure' : '');
             } catch (error) {
-                console.error('Error fetching or updating token:', error);
+                console.error('Error syncing GoPersonal token cookie:', error);
+            }
+        }
+
+        function loginCustomer(data) {
+            if (!data || !data.customer_id || !data.customer_email) {
+                return;
+            }
+            var loginKey = data.customer_id + '|' + data.customer_email;
+            if (loginKey === lastLoginKey) {
+                return;
+            }
+            lastLoginKey = loginKey;
+
+            var customerIdentifier = useEmailAsCustomerIdentifier
+                ? data.customer_email
+                : data.customer_id;
+
+            window.gsSDK.login(customerIdentifier, {
+                email: data.customer_email,
+                param_updateCartFromCustomer: true
+            }).then(() => {
+                console.log('Logged in successfully:', data.customer_email);
+                // El login puede cambiar el token de la sesion
+                syncTokenCookie();
+            }).catch(error => {
+                console.error('Error during SDK login:', error);
+            });
+        }
+
+        // Camino anterior: solo si customer-data no esta disponible en el theme.
+        async function loginCustomerFromServer() {
+            try {
+                const response = await fetch(window.location.origin + '/gopersonal/api/gettoken');
+                loginCustomer(await response.json());
+            } catch (error) {
+                console.error('Error fetching customer data:', error);
+            }
+        }
+
+        function watchCustomer() {
+            require(['Magento_Customer/js/customer-data'], function (customerData) {
+                function start() {
+                    var section = customerData.get('gopersonal');
+                    var coreCustomer = customerData.get('customer');
+
+                    // Pide la seccion solo si nunca se cargo o si quedo desfasada respecto del
+                    // estado de login de Magento; a lo sumo una vez por estado y por pestaña.
+                    function ensureFresh() {
+                        var data = section() || {};
+                        var core = coreCustomer() || {};
+                        var missing = !data.data_id;
+                        var mismatch = !!core.data_id && (!!core.firstname !== !!data.customer_id);
+                        if (!missing && !mismatch) {
+                            return;
+                        }
+                        var guard = String(core.data_id || '') + '|' + (core.firstname ? 1 : 0);
+                        try {
+                            if (window.sessionStorage.getItem('gp_customer_section') === guard) {
+                                return;
+                            }
+                            window.sessionStorage.setItem('gp_customer_section', guard);
+                        } catch (e) {
+                            // sin sessionStorage: se acepta un pedido por pagina
+                        }
+                        customerData.reload(['gopersonal'], false);
+                    }
+
+                    section.subscribe(loginCustomer);
+                    loginCustomer(section());
+
+                    coreCustomer.subscribe(function () {
+                        // esperar a que Magento termine de aplicar todas las secciones de la respuesta
+                        setTimeout(ensureFresh, 500);
+                    });
+                    ensureFresh();
+                }
+
+                if (typeof customerData.getInitCustomerData === 'function') {
+                    customerData.getInitCustomerData().done(start);
+                } else {
+                    start();
+                }
+            }, function () {
+                loginCustomerFromServer();
+            });
+        }
+
+        async function fetchTokenAndCompare() {
+            syncTokenCookie();
+            try {
+                watchCustomer();
+            } catch (error) {
+                console.error('Error syncing customer with GoPersonal:', error);
             }
         }
     }
