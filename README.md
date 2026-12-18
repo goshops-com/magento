@@ -26,10 +26,10 @@ composer require gopersonal/magento-plugin:dev-main
    If you prefer to install a specific version, you can specify the version number instead:
 
 ```bash
-composer require gopersonal/magento-plugin:2.0.4
+composer require gopersonal/magento-plugin:2.0.5
 ```
 
-   Replace `2.0.4` with the desired version number.
+   Replace `2.0.5` with the desired version number.
 
 3. Once the installation is complete, enable the module by running:
 
